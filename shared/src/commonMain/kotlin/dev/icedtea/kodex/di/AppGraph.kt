@@ -85,6 +85,10 @@ class AppGraph {
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
             connectTimeoutMillis = 15_000
+            // Explicit: left unset, the OkHttp engine keeps OkHttp's own 10 s read timeout, so any call the
+            // server takes >10 s to start answering (a slow source, a busy writer) failed as a network error
+            // long before the 30 s request timeout.
+            socketTimeoutMillis = 30_000
         }
     }
 
@@ -92,7 +96,14 @@ class AppGraph {
     // 30s cap would abort the persistent event stream). Connect timeout still guards the handshake.
     private val sseHttpClient = createHttpClient {
         install(SSE)
-        install(HttpTimeout) { connectTimeoutMillis = 15_000 }
+        install(HttpTimeout) {
+            connectTimeoutMillis = 15_000
+            // The server writes a heartbeat comment every 15 s on an idle stream. Without an explicit socket
+            // timeout OkHttp's 10 s read timeout dropped the quiet stream and the bus reconnected every ~13 s
+            // (each drop left a dead stream on the server); with none at all a half-open connection after a
+            // network switch would hang forever. 45 s = three missed heartbeats.
+            socketTimeoutMillis = 45_000
+        }
     }
 
     /** Separate bare client for Coil image loading — no JSON negotiation, no expectSuccess. */
@@ -100,6 +111,7 @@ class AppGraph {
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
             connectTimeoutMillis = 15_000
+            socketTimeoutMillis = 30_000 // see httpClient: otherwise OkHttp's 10 s read timeout applies
         }
     }
 
